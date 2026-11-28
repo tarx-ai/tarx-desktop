@@ -27,14 +27,16 @@ function packagedTarxDesktopUrl() {
 }
 
 // URLs — Computer is the canonical product entry (not marketing root, not legacy /home).
-// Prefer app.tarx.com/computer; allow local Computer ports and explicit overrides.
+// Prefer tarx.com/computer (same product surface as /agent). If /computer is 404,
+// fall back to the live agent surface so launch does not land on a dead route.
 // Supercomputer remains off unless explicitly approved. Do not default to tarx.com/chat.
 const PRIMARY_URL =
   process.env.TARX_DESKTOP_URL ||
   process.env.TARX_VOICE_BETA_DESKTOP_URL ||
   packagedTarxDesktopUrl() ||
-  'https://app.tarx.com';
+  'https://tarx.com';
 const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/computer';
+const LIVE_PRODUCT_FALLBACK_PATH = process.env.TARX_DESKTOP_LIVE_FALLBACK || '/agent';
 const FALLBACK_PORTS = [3050, 3051, 11440, 11441];
 const FALLBACK_URL = 'http://127.0.0.1:3050'; // Local TARX Computer when packaged app is offline
 const PRODUCTION_APP_ORIGINS = new Set([
@@ -52,6 +54,18 @@ function appEntryUrl(base = PRIMARY_URL) {
   const origin = String(base || PRIMARY_URL).replace(/\/$/, '');
   const entry = APP_ENTRY_PATH.startsWith('/') ? APP_ENTRY_PATH : `/${APP_ENTRY_PATH}`;
   return `${origin}${entry}`;
+}
+
+function liveProductFallbackUrl(base = PRIMARY_URL) {
+  const origin = String(base || PRIMARY_URL).replace(/\/$/, '');
+  const entry = LIVE_PRODUCT_FALLBACK_PATH.startsWith('/')
+    ? LIVE_PRODUCT_FALLBACK_PATH
+    : `/${LIVE_PRODUCT_FALLBACK_PATH}`;
+  return `${origin}${entry}`;
+}
+
+function isSuccessfulProductStatus(status) {
+  return Number(status) === 200;
 }
 const HEALTH_CHECK_INTERVAL_MS = 30_000;
 const RUNTIME_HEALTH_URL = 'http://127.0.0.1:11440/health';
@@ -3498,19 +3512,45 @@ function registerComposerIpc() {
 }
 
 // ── URL routing with fallback ────────────────────────────────────────────────
+async function resolveProductEntryUrl() {
+  const preferred = appEntryUrl(PRIMARY_URL);
+  const preferredProbe = await probeFollow(preferred);
+  if (isSuccessfulProductStatus(preferredProbe.status)) {
+    return { url: preferred, reason: 'load_best_primary', probe: preferredProbe };
+  }
+
+  const liveFallback = liveProductFallbackUrl('https://tarx.com');
+  const liveProbe = await probeFollow(liveFallback);
+  if (isSuccessfulProductStatus(liveProbe.status)) {
+    return { url: liveFallback, reason: 'load_best_primary_agent_fallback', probe: liveProbe };
+  }
+
+  return {
+    url: null,
+    reason: 'product_entry_unavailable',
+    probe: { preferred: preferredProbe, liveFallback: liveProbe },
+  };
+}
+
 async function loadBestUrl() {
   if (SAFE_MODE) {
     showSafeShell('safe_mode_boot');
     return;
   }
 
-  const primary = await probe(PRIMARY_URL + '/api/version', true);
-  if (primary) {
+  const resolved = await resolveProductEntryUrl();
+  if (resolved.url) {
     currentUrl = PRIMARY_URL;
     isOnline = true;
     trayManager?.setStatus('online');
-    // Always open agentic chat — root / redirects to legacy /home on Screens.
-    loadRouteWithRecovery(appEntryUrl(PRIMARY_URL), 'load_best_primary');
+    writeDiagnostic('latest-entry-probe.json', {
+      ts: new Date().toISOString(),
+      preferred: appEntryUrl(PRIMARY_URL),
+      chosen: resolved.url,
+      reason: resolved.reason,
+      probe: resolved.probe,
+    });
+    loadRouteWithRecovery(resolved.url, resolved.reason);
     return;
   }
 
@@ -3526,6 +3566,12 @@ async function loadBestUrl() {
   // Both unreachable — show recovery shell instead of a blank/offline trap.
   isOnline = false;
   trayManager?.setStatus('offline');
+  writeDiagnostic('latest-entry-probe.json', {
+    ts: new Date().toISOString(),
+    preferred: appEntryUrl(PRIMARY_URL),
+    reason: resolved.reason,
+    probe: resolved.probe,
+  });
   showSafeShell('primary_and_fallback_unreachable');
 }
 
@@ -3560,6 +3606,56 @@ function probe(url, secure, timeoutMs = 5000) {
     });
     req.on('error', () => resolve(false));
     req.on('timeout', () => { req.destroy(); resolve(false); });
+  });
+}
+
+function probeFollow(url, timeoutMs = 8000, maxRedirects = 5) {
+  return new Promise((resolve) => {
+    const visited = new Set();
+    const go = (target, hopsLeft) => {
+      let parsed;
+      try {
+        parsed = new URL(target);
+      } catch (error) {
+        resolve({ ok: false, status: 0, url: target, error: error.message });
+        return;
+      }
+      if (visited.has(parsed.href)) {
+        resolve({ ok: false, status: 0, url: parsed.href, error: 'redirect_loop' });
+        return;
+      }
+      visited.add(parsed.href);
+      const mod = parsed.protocol === 'http:' ? http : https;
+      const req = mod.get(parsed.href, { timeout: timeoutMs }, (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers.location;
+        res.resume();
+        if (status >= 300 && status < 400 && location) {
+          if (hopsLeft <= 0) {
+            resolve({ ok: false, status, url: parsed.href, error: 'too_many_redirects' });
+            return;
+          }
+          try {
+            go(new URL(location, parsed.href).href, hopsLeft - 1);
+          } catch (error) {
+            resolve({ ok: false, status, url: parsed.href, error: error.message });
+          }
+          return;
+        }
+        resolve({
+          ok: status === 200,
+          status,
+          url: parsed.href,
+          hops: maxRedirects - hopsLeft,
+        });
+      });
+      req.on('error', (error) => resolve({ ok: false, status: 0, url: parsed.href, error: error.message }));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ ok: false, status: 0, url: parsed.href, error: 'timeout' });
+      });
+    };
+    go(url, maxRedirects);
   });
 }
 
@@ -3930,22 +4026,21 @@ async function proposeUiAction(payload = {}) {
 function startHealthLoop() {
   setInterval(async () => {
     if (SAFE_MODE || safeShellVisible) return;
-    const primary = await probe(PRIMARY_URL + '/api/version', true);
+    const resolved = await resolveProductEntryUrl();
 
-    if (primary && currentUrl !== PRIMARY_URL) {
-      // Came back online — reload primary agentic chat surface
-      currentUrl = PRIMARY_URL;
+    if (resolved.url) {
       isOnline = true;
       trayManager?.setStatus('online');
-      loadRouteWithRecovery(appEntryUrl(PRIMARY_URL), 'health_loop_primary_restored');
+      if (currentUrl !== PRIMARY_URL) {
+        currentUrl = PRIMARY_URL;
+        loadRouteWithRecovery(resolved.url, 'health_loop_primary_restored');
+      }
       return;
     }
 
-    if (!primary) {
-      isOnline = false;
-      const fallback = await probe(FALLBACK_URL + '/health', false);
-      trayManager?.setStatus(fallback ? 'local' : 'offline');
-    }
+    isOnline = false;
+    const fallback = await probe(FALLBACK_URL + '/health', false);
+    trayManager?.setStatus(fallback ? 'local' : 'offline');
   }, HEALTH_CHECK_INTERVAL_MS);
 }
 

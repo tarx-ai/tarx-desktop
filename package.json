@@ -1,7 +1,8 @@
 {
   "name": "tarx-desktop",
-  "version": "1.1.13",
+  "version": "1.1.14",
   "description": "TARX Desktop — Mac Beta local-first AI (TARXAN Inc)",
+  "tarxDesktopUrl": "https://tarx.com",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",

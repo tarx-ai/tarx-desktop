@@ -26,8 +26,8 @@ npm run qa:electron-release-stability   # when packaging
 
 ## Desktop entry rule
 
-Default product surface is **`/chat`**, not marketing `/home`.  
-See `APP_ENTRY_PATH` in `electron/main.js`.
+Default product surface is **`/computer`**, with live fallback to **`/agent`** if `/computer` is 404.  
+See `APP_ENTRY_PATH` in `electron/main.js`. Do not default to marketing `/home` or Supercomputer.
 
 ## Security
 
