@@ -61,10 +61,21 @@ record(
 record(
   'desktop_entry_is_computer_canonical',
   main.includes("const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/computer'") &&
-    main.includes("'https://app.tarx.com'") &&
+    main.includes("'https://tarx.com'") &&
+    main.includes("const LIVE_PRODUCT_FALLBACK_PATH") &&
+    main.includes("'/agent'") &&
     main.includes('function appEntryUrl') &&
-    main.includes("loadRouteWithRecovery(appEntryUrl(PRIMARY_URL), 'load_best_primary')"),
-  'Desktop must boot into /computer (Computer-canonical), not marketing root or legacy /home'
+    main.includes("reason: 'load_best_primary'") &&
+    main.includes("reason: 'load_best_primary_agent_fallback'"),
+  'Desktop must prefer /computer and fall back to live /agent if /computer 404s'
+);
+record(
+  'product_entry_probe_follows_redirects',
+  main.includes('function probeFollow') &&
+    main.includes('function resolveProductEntryUrl') &&
+    main.includes('isSuccessfulProductStatus') &&
+    !main.includes("PRIMARY_URL + '/api/version'"),
+  'Boot must probe the Computer entry with redirect-follow and not treat /api/version 404 as up'
 );
 record(
   'no_legacy_home_entry_default',

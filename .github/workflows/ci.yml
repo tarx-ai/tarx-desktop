@@ -10,6 +10,7 @@ on:
       - main
       - master
       - 'codex/**'
+      - 'cursor/**'
       - 'feat/**'
   workflow_dispatch:
 
@@ -67,8 +68,15 @@ jobs:
           node -e '
             const p = require("./package.json");
             if (p.name !== "tarx-desktop") process.exit(1);
-            console.log("name", p.name, "version", p.version);
+            if (p.version !== "1.1.14") process.exit(1);
+            if (p.tarxDesktopUrl !== "https://tarx.com") process.exit(1);
+            console.log("name", p.name, "version", p.version, "entry", p.tarxDesktopUrl);
           '
+
+      - name: Navigation boundary + Computer entry contract
+        run: |
+          node scripts/qa-electron-navigation-boundary.js
+          node scripts/qa-desktop-agentic-chat-smoke.js
 
   agent-checklist:
     name: Agent orchestration note

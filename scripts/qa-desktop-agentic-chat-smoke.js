@@ -43,6 +43,44 @@ function probe(url, timeoutMs = 8000) {
   });
 }
 
+function probeFollow(url, timeoutMs = 8000, maxRedirects = 5) {
+  return new Promise((resolve) => {
+    const visited = new Set();
+    const go = (target, hopsLeft) => {
+      let parsed;
+      try {
+        parsed = new URL(target);
+      } catch (error) {
+        resolve({ ok: false, status: 0, url: target, error: error.message });
+        return;
+      }
+      if (visited.has(parsed.href)) {
+        resolve({ ok: false, status: 0, url: parsed.href, error: 'redirect_loop' });
+        return;
+      }
+      visited.add(parsed.href);
+      const mod = parsed.protocol === 'http:' ? http : https;
+      const req = mod.get(parsed.href, { timeout: timeoutMs }, (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers.location;
+        res.resume();
+        if (status >= 300 && status < 400 && location && hopsLeft > 0) {
+          try {
+            go(new URL(location, parsed.href).href, hopsLeft - 1);
+          } catch (error) {
+            resolve({ ok: false, status, url: parsed.href, error: error.message });
+          }
+          return;
+        }
+        resolve({ ok: status === 200, status, url: parsed.href, hops: 5 - hopsLeft });
+      });
+      req.on('error', (e) => resolve({ ok: false, status: 0, url: parsed.href, error: e.message }));
+      req.on('timeout', () => { req.destroy(); resolve({ ok: false, status: 0, url: parsed.href, error: 'timeout' }); });
+    };
+    go(url, maxRedirects);
+  });
+}
+
 async function staticChecks() {
   const main = read('electron/main.js');
   const preload = read('electron/preload.js');
@@ -57,9 +95,11 @@ async function staticChecks() {
   record(
     'app_entry_computer_canonical',
     main.includes("const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/computer'") &&
-      main.includes("'https://app.tarx.com'") &&
+      main.includes("'https://tarx.com'") &&
+      main.includes("const LIVE_PRODUCT_FALLBACK_PATH") &&
+      main.includes("'/agent'") &&
       main.includes('function appEntryUrl') &&
-      main.includes("loadRouteWithRecovery(appEntryUrl(PRIMARY_URL), 'load_best_primary')"),
+      main.includes("reason: 'load_best_primary_agent_fallback'"),
     null,
     'P0'
   );
@@ -101,14 +141,23 @@ async function staticChecks() {
   }, 'P0');
 
   // Computer-canonical product host — do not require legacy tarx.com/chat (superseded thin-shell).
-  const computer = await probe('https://app.tarx.com/computer');
-  const computerOk = computer.ok && (computer.status === 200 || computer.status === 307 || computer.status === 308 || computer.status === 302);
+  // Follow redirects: app.tarx.com/computer 307s to tarx.com/computer which is currently 404.
+  const computer = await probeFollow('https://tarx.com/computer');
+  const computerViaApp = await probeFollow('https://app.tarx.com/computer');
+  const agent = await probeFollow('https://tarx.com/agent');
+  const hasAgentFallback =
+    main.includes("reason: 'load_best_primary_agent_fallback'") &&
+    main.includes("liveProductFallbackUrl('https://tarx.com')");
+  const computerFinal200 = computer.status === 200 || computerViaApp.status === 200;
   record(
     'prod_computer_entry_reachable',
-    computerOk || computer.status === 401 || computer.status === 403,
+    computerFinal200 || (hasAgentFallback && agent.status === 200),
     {
-      ...computer,
-      note: '200/3xx preferred; auth walls still prove the route exists. 404 is a fail.',
+      computer,
+      computerViaApp,
+      agent,
+      hasAgentFallback,
+      note: 'Prefer /computer 200. If production /computer is still 404, /agent 200 plus code fallback is the launch path.',
     },
     'P0'
   );
@@ -119,12 +168,15 @@ async function staticChecks() {
     'P1'
   );
 
-  const marketing = await probe('https://tarx.com/');
-  record('marketing_root_still_public', marketing.ok && marketing.status === 200, marketing, 'P1');
+  const marketing = await probeFollow('https://tarx.com/');
+  record('marketing_root_still_public', marketing.status === 200, marketing, 'P1');
 
-  const version = await probe('https://app.tarx.com/api/version');
-  const versionAlt = version.ok ? version : await probe('https://tarx.com/api/version');
-  record('prod_version_reachable', versionAlt.ok, versionAlt, 'P1');
+  record(
+    'prod_agent_surface_200',
+    agent.status === 200,
+    agent,
+    'P0'
+  );
 
   const bridge = await probe('http://127.0.0.1:11440/health');
   record('local_bridge_optional', true, {

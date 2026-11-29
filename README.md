@@ -44,7 +44,8 @@ Expect: `accepted` / `source=Notarized Developer ID` and stapler validate OK whe
 
 ## What this app does
 
-- Loads the canonical **TARX Computer** product entry at **`https://app.tarx.com/computer`** (override with `TARX_DESKTOP_URL` / `TARX_DESKTOP_ENTRY`).
+- Loads the canonical **TARX Computer** product entry at **`https://tarx.com/computer`** (override with `TARX_DESKTOP_URL` / `TARX_DESKTOP_ENTRY`).
+- If `/computer` is 404, boots the live product surface at **`https://tarx.com/agent`** so launch does not land on a dead route.
 - Falls back to local Computer ports **3050 / 3051** when the packaged local surface is preferred via fallback probing.
 - Bootstraps the local **Computer** Bridge when available.
 - Does **not** reimplement chat tools in the shell — agent tools + `TOOL_CALL` run in the loaded product surface.
