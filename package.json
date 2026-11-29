@@ -121,8 +121,10 @@
       ]
     },
     "publish": {
-      "provider": "generic",
-      "url": "https://tarx.com/api/download/electron"
+      "provider": "github",
+      "owner": "tarx-ai",
+      "repo": "tarx-desktop",
+      "releaseType": "draft"
     }
   },
   "dependencies": {
