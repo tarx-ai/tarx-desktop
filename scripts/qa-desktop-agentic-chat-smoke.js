@@ -56,7 +56,7 @@ async function staticChecks() {
   );
   record(
     'app_entry_computer_canonical',
-    main.includes("const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/computer'") &&
+    main.includes("const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/agent'") &&
       main.includes("'https://app.tarx.com'") &&
       main.includes('function appEntryUrl') &&
       main.includes("loadRouteWithRecovery(appEntryUrl(PRIMARY_URL), 'load_best_primary')"),
@@ -101,10 +101,10 @@ async function staticChecks() {
   }, 'P0');
 
   // Computer-canonical product host — do not require legacy tarx.com/chat (superseded thin-shell).
-  const computer = await probe('https://app.tarx.com/computer');
+  const computer = await probe('https://app.tarx.com/agent');
   const computerOk = computer.ok && (computer.status === 200 || computer.status === 307 || computer.status === 308 || computer.status === 302);
   record(
-    'prod_computer_entry_reachable',
+    'prod_agent_entry_reachable',
     computerOk || computer.status === 401 || computer.status === 403,
     {
       ...computer,

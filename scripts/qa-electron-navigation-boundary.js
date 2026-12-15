@@ -60,11 +60,11 @@ record(
 );
 record(
   'desktop_entry_is_computer_canonical',
-  main.includes("const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/computer'") &&
+  main.includes("const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/agent'") &&
     main.includes("'https://app.tarx.com'") &&
     main.includes('function appEntryUrl') &&
     main.includes("loadRouteWithRecovery(appEntryUrl(PRIMARY_URL), 'load_best_primary')"),
-  'Desktop must boot into /computer (Computer-canonical), not marketing root or legacy /home'
+  'Desktop must boot into /agent, not marketing root or legacy /home'
 );
 record(
   'no_legacy_home_entry_default',
@@ -79,7 +79,7 @@ record(
     main.includes('encodeURIComponent(APP_ENTRY_PATH)') ||
     main.includes('callbackUrl=%2Fcomputer') ||
     main.includes('callbackUrl=%2Fchat'),
-  'post-auth redirect must land on APP_ENTRY_PATH (/computer)'
+  'post-auth redirect must land on APP_ENTRY_PATH (/agent)'
 );
 record(
   'update_feed_preserved',

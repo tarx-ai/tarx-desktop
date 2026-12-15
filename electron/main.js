@@ -27,14 +27,14 @@ function packagedTarxDesktopUrl() {
 }
 
 // URLs — Computer is the canonical product entry (not marketing root, not legacy /home).
-// Prefer app.tarx.com/computer; allow local Computer ports and explicit overrides.
+// Prefer the agent entry (app.tarx.com/agent -> tarx.com/agent); allow local Computer ports and explicit overrides.
 // Supercomputer remains off unless explicitly approved. Do not default to tarx.com/chat.
 const PRIMARY_URL =
   process.env.TARX_DESKTOP_URL ||
   process.env.TARX_VOICE_BETA_DESKTOP_URL ||
   packagedTarxDesktopUrl() ||
   'https://app.tarx.com';
-const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/computer';
+const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/agent';
 const FALLBACK_PORTS = [3050, 3051, 11440, 11441];
 const FALLBACK_URL = 'http://127.0.0.1:3050'; // Local TARX Computer when packaged app is offline
 const PRODUCTION_APP_ORIGINS = new Set([
