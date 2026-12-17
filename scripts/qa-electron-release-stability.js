@@ -62,6 +62,9 @@ record('no_model_bundling_scan', modelHits.length === 0, modelHits, 'P0');
 const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
 const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
 record('safe_mode_boot_qa', main.includes('SAFE_MODE') && main.includes("showSafeShell('safe_mode_boot'") && preload.includes('safeRecovery'), null, 'P0');
+record('traffic_lights_centered_in_56px_header', main.includes('trafficLightPosition: { x: 16, y: 20 }') && main.includes('height: 56px') && main.includes('padding-top: 0 !important'), null, 'P1');
+record('header_controls_are_no_drag', main.includes('-webkit-app-region: no-drag') && main.includes('pointer-events: none') && !main.includes('trafficLightPosition: { x: 16, y: 10 }'), null, 'P1');
+record('legacy_floating_voice_widget_removed', !main.includes('tarx-native-voice-cta') && !main.includes('findComposerMount') && !main.includes('mountVoiceButton'), null, 'P1');
 record('refresh_qa', main.includes("refreshTarx('menu-refresh')") && main.includes('armRendererReadyTimer(`refresh:${trigger}`'), null, 'P0');
 
 const failed = checks.filter((check) => !check.pass);

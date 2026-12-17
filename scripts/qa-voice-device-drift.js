@@ -15,14 +15,14 @@ function record(checks, name, pass, detail = null) {
 }
 
 const checks = [];
-record(checks, 'drift_compares_mediadevices_identity', main.includes('sameVoiceDevice') && ['deviceId', 'groupId', 'label'].every((token) => main.includes(token)), null);
-record(checks, 'stale_proof_warning_visible', main.includes('Last green proof used') && main.includes('Run a fresh test before trusting voice'), null);
+record(checks, 'drift_compares_mediadevices_identity', main.includes('function mediaDeviceIdentityChanged') && ['deviceId', 'groupId', 'label'].every((token) => main.includes(token)), null);
+record(checks, 'stale_proof_warning_visible', main.includes("'device_changed'") && main.includes('run a fresh Manual Voice test'), null);
 record(checks, 'device_changed_state_visible', main.includes("'device_changed'") && preload.includes("state: 'device_changed'"), null);
 record(checks, 'device_lost_blocks_capture', main.includes("'device_lost'") && preload.includes("firstBlocker: 'device_lost'"), null);
 record(checks, 'selected_device_disappears_no_silent_fallback', preload.includes('if (!selected)') && preload.includes("firstBlocker: 'device_lost'"), null);
-record(checks, 'default_mode_uses_default_not_first_avfoundation', preload.includes("deviceId = 'default'") && main.includes("defaultOption.value = useMediaDevices ? 'default'"), null);
+record(checks, 'default_mode_uses_default_not_first_avfoundation', preload.includes("deviceId = 'default'") && main.includes("deviceId: payload.deviceId || 'default'"), null);
 record(checks, 'product_path_never_forces_avfoundation_index', !/captureManualTurn[\s\S]*:0/.test(preload) && !/runMediaDevicesProductCapture[\s\S]*:0/.test(main), null);
-record(checks, 'override_warning_names_explicit_device', main.includes('Override active: using') && main.includes('not macOS default'), null);
+record(checks, 'explicit_override_distinct_from_macos_default', main.includes("source: 'env_override'") && main.includes("'macos_default_input'") && !main.includes('tarx-native-voice-panel'), null);
 
 const failed = checks.filter((check) => !check.pass);
 const result = {
