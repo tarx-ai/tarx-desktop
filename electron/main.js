@@ -7,6 +7,7 @@ const https = require('https');
 const http = require('http');
 const fs = require('fs');
 const { spawn, spawnSync, execFileSync } = require('child_process');
+const { installDesktopComputer } = require('./desktop-computer');
 const { snapshotResources, applyMemoryPressurePolicy } = require('./resource-guard');
 const { enforceDatasetRetention, snapshotGeneratedStorage } = require('./generated-storage');
 
@@ -35,6 +36,16 @@ const PRIMARY_URL =
   packagedTarxDesktopUrl() ||
   'https://app.tarx.com';
 const APP_ENTRY_PATH = process.env.TARX_DESKTOP_ENTRY || '/agent?start=1';
+// app.tarx.com redirects to the canonical tarx.com product origin. The official
+// computer bridge trusts exactly one product origin for IPC, so hand it the
+// origin the page actually runs on.
+function computerEntryUrl() {
+  const entry = appEntryUrl(PRIMARY_URL);
+  try {
+    if (new URL(entry).origin === 'https://app.tarx.com') return appEntryUrl('https://tarx.com');
+  } catch {}
+  return entry;
+}
 const FALLBACK_PORTS = [3050, 3051, 11440, 11441];
 const FALLBACK_URL = 'http://127.0.0.1:3050'; // Local TARX Computer when packaged app is offline
 const PRODUCTION_APP_ORIGINS = new Set([
@@ -122,6 +133,7 @@ const VISION_FRESHNESS_POLICY_MS = {
 };
 const LOCAL_OPERATOR_PACK_MANIFEST = path.join(__dirname, '..', 'resources', 'local-operator-packs.json');
 
+let desktopComputer = null;
 let mainWindow = null;
 let trayManager = null;
 let currentUrl = PRIMARY_URL;
@@ -2539,6 +2551,21 @@ function createWindow() {
       webSecurity: true,
     },
   });
+
+  if (desktopComputer) {
+    const previous = desktopComputer;
+    desktopComputer = null;
+    void previous.dispose().catch(() => {});
+  }
+  try {
+    // Official tarxDesktop bridge (window.tarxDesktop: status + computer).
+    desktopComputer = installDesktopComputer({
+      app, window: mainWindow, entry: computerEntryUrl(), productUrl: PRIMARY_URL,
+      ipcMain, dialog, systemPreferences, resourcesPath: process.resourcesPath,
+    });
+  } catch (error) {
+    console.error('[tarx] desktop computer bridge unavailable:', error?.message || String(error));
+  }
 
   // Web content fills the ENTIRE window. Traffic lights overlay on the sidebar.
   // The web app's CSS handles the traffic light clearance (padding-top on sidebar).

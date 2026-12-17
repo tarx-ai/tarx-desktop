@@ -47,7 +47,8 @@
     "qa:electron-black-screen-recovery": "node scripts/qa-electron-black-screen-recovery.js",
     "qa:electron-release-stability": "node scripts/qa-electron-release-stability.js",
     "qa:electron-navigation-boundary": "node scripts/qa-electron-navigation-boundary.js",
-    "qa:desktop-agentic-chat-smoke": "node scripts/qa-desktop-agentic-chat-smoke.js"
+    "qa:desktop-agentic-chat-smoke": "node scripts/qa-desktop-agentic-chat-smoke.js",
+    "qa:desktop-computer-bridge": "node scripts/qa-desktop-computer-bridge.js"
   },
   "author": "TARXAN INC.",
   "license": "UNLICENSED",
