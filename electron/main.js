@@ -3999,6 +3999,12 @@ function buildMenu() {
         },
         { type: 'separator' },
         {
+          label: 'Stop computer use',
+          accelerator: 'CommandOrControl+Shift+Escape',
+          click: () => desktopComputer?.session?.stop(),
+        },
+        { type: 'separator' },
+        {
           label: 'Quit TARX',
           accelerator: 'CmdOrCtrl+Q',
           role: 'quit',

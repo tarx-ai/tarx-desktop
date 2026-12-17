@@ -1,20 +1,41 @@
 'use strict';
 
 // Official TARX desktop computer host wiring, adapted from
-// tarx-agent-ux desktop/src/application.cjs. The modules under ./computer and
-// ./scripts are the official fresh-desktop modules, copied unchanged. Nothing
-// here invents a computer API: installComputerIPC owns the 'tarx:computer'
+// tarx-agent-ux desktop/src/application.cjs. The modules under ./computer are
+// the official fresh-desktop modules. Payload staging calls the official
+// stageComputer / stageComputerRuntime scripts and does not invent a runtime.
+// Nothing here invents a computer API: installComputerIPC owns the 'tarx:computer'
 // handler and the desktopStatus/status contract; missing bundled computer
 // artifacts surface as the modules' own computer_unavailable errors.
+// Resources/computer and Resources/computer-runtime are optional. When the
+// official stage step omitted them, status carries computer_runtime_unavailable.
 
 const path = require('path');
 const { WebContentsView } = require('electron');
+const { blockedComputerStatus } = require('./computer-bridge-status.cjs');
 const { installComputerIPC } = require('./computer/computer-ipc.cjs');
 const { loadBundledComputerCore } = require('./computer/computer-core.cjs');
 const { createBundledComputerAttachment } = require('./computer/computer-attachment.cjs');
 const { createNativeScopeProducer } = require('./computer/computer-scope.cjs');
 const { createToolRunJournal, deliveryTrace } = require('./computer/tool-run-journal.cjs');
 const { createNativeTaskConsent } = require('./computer/computer-permission.cjs');
+
+function computerIpc(ipcMain, attachment) {
+  return {
+    handle(channel, listener) {
+      if (channel !== 'tarx:computer') return ipcMain.handle(channel, listener);
+      return ipcMain.handle(channel, async (event, method, input) => {
+        const result = await listener(event, method, input);
+        if (method !== 'status' || !result || result.ok !== true) return result;
+        const value = await blockedComputerStatus(result.value, () => attachment.status());
+        return value === result.value ? result : { ...result, value };
+      });
+    },
+    removeHandler(channel) {
+      return ipcMain.removeHandler(channel);
+    },
+  };
+}
 
 function installDesktopComputer({ app, window, entry, productUrl, ipcMain, dialog, systemPreferences, resourcesPath = process.resourcesPath }) {
   const toolRun = createToolRunJournal({
@@ -103,7 +124,7 @@ function installDesktopComputer({ app, window, entry, productUrl, ipcMain, dialo
   });
 
   const computer = installComputerIPC({
-    ipcMain, window, entry, dialog, systemPreferences, taskConsent,
+    ipcMain: computerIpc(ipcMain, attachment), window, entry, dialog, systemPreferences, taskConsent,
     version: app.isPackaged ? app.getVersion?.() ?? null : null,
     loadCore: sharedCore,
     toolRun,

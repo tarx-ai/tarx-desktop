@@ -1,6 +1,7 @@
 node_modules/
 dist/
 out/
+build/computer-payload/
 .DS_Store
 *.log
 .env
