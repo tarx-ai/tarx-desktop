@@ -2526,7 +2526,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: 'hidden',
-    trafficLightPosition: { x: 22, y: 18 },
+    trafficLightPosition: { x: 16, y: 10 },
     roundedCorners: true,
     backgroundColor: '#0A0A0D',
     hasShadow: true,
