@@ -4591,10 +4591,16 @@ app.whenReady().then(async () => {
   });
 
   buildMenu();
-  if (!SAFE_MODE) await ensureLocalRuntime();
   registerComposerIpc();
   createWindow();
   startHealthLoop();
+  // Do not gate first paint on the local runtime bootstrap: git verify/checkout and
+  // dependency probes can take seconds (or hold on a dirty checkout). Open the window
+  // first, then resolve the runtime asynchronously; IPC reads await it on demand.
+  if (!SAFE_MODE) {
+    setRuntimeState({ status: 'starting', health: null, error: null, pid: null });
+    setImmediate(() => { void ensureLocalRuntime(); });
+  }
 
   // Process any deep link received before window was ready
   if (pendingDeepLink) {
