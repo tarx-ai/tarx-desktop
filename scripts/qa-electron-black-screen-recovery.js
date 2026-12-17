@@ -48,7 +48,7 @@ record('render_process_gone_recovery', main.includes("mainWindow.webContents.on(
 record('unresponsive_recovery', main.includes("mainWindow.webContents.on('unresponsive'") && main.includes("showSafeShell('renderer_unresponsive'"), null, 'P0');
 record('missing_bridge_safe_shell', main.includes("showSafeShell('primary_and_fallback_unreachable'") && !main.includes("mainWindow?.loadFile(path.join(__dirname, 'offline.html'))"), null, 'P0');
 record('safe_mode_flag', main.includes("process.env.TARX_SAFE_MODE === '1'") && main.includes("'--tarx-safe-mode'"), null, 'P0');
-record('safe_mode_skips_runtime_boot', main.includes('if (!SAFE_MODE) await ensureLocalRuntime()'), null, 'P0');
+record('safe_mode_skips_runtime_boot', main.includes('if (!SAFE_MODE) {') && main.includes('void ensureLocalRuntime()') && main.indexOf('createWindow();') < main.indexOf('void ensureLocalRuntime()'), null, 'P0');
 record('safe_mode_bypasses_voice_injection', main.includes('if (safeShellVisible || SAFE_MODE)') && main.includes("showSafeShell('safe_mode_boot'"), null, 'P0');
 record('safe_shell_recovery_actions_visible', ['Reload', 'Restart app', 'Open safe mode', 'Copy diagnostics', 'Open logs', 'Quit'].every((label) => main.includes(label)), null, 'P0');
 record('safe_shell_exposes_version_route_error', ['Version', 'Last route', 'First error'].every((label) => main.includes(label)), null, 'P0');
