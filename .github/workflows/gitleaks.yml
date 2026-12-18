@@ -1,0 +1,60 @@
+# Secret scan using the MIT-licensed gitleaks CLI.
+# The hosted gitleaks/gitleaks-action needs a paid org license, so this job
+# downloads a pinned official Linux x64 release tarball instead.
+
+name: gitleaks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitleaks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          test -n "$BASE_REF"
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          tarball="gitleaks_${version}_linux_x64.tar.gz"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${version}/${tarball}"
+          sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "$url" -o "${tmp}/${tarball}"
+          echo "${sha256}  ${tmp}/${tarball}" | sha256sum -c -
+          tar -xzf "${tmp}/${tarball}" -C "$tmp" gitleaks
+          dest="${RUNNER_TEMP:-/tmp}/gitleaks-bin"
+          mkdir -p "$dest"
+          install -m 0755 "${tmp}/gitleaks" "${dest}/gitleaks"
+          echo "$dest" >> "$GITHUB_PATH"
+
+      - name: Detect leaked secrets
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          test -n "$BASE_REF"
+          git config --local --unset-all http.https://github.com/.extraheader || true
+          gitleaks detect --source . --log-opts="origin/${BASE_REF}..HEAD" --no-banner --redact

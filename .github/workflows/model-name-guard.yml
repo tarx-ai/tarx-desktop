@@ -1,0 +1,202 @@
+# Fails when added lines introduce upstream model-family identifiers or
+# quantization labels. Allowed product ids are tarx/t-supercomputer and tarx-local.
+
+name: model-name-guard
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-name-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  model-name-guard:
+    name: model-name-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          test -n "$BASE_REF"
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+      - name: Scan added lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 - << 'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          EXCLUDE_BASENAMES = {
+              "pnpm-lock.yaml",
+              "package-lock.json",
+              "yarn.lock",
+          }
+          EXCLUDE_PATHS = {
+              ".github/workflows/model-name-guard.yml",
+          }
+          ALLOWED_RE = re.compile(r"tarx/t-supercomputer|tarx-local", re.IGNORECASE)
+          QUANT_RES = (
+              re.compile(r"(?<![A-Za-z0-9])Q[2-8]_[0-9KMLXS_]+", re.IGNORECASE),
+              re.compile(r"(?<![A-Za-z0-9])IQ[1-4]_[A-Z]+", re.IGNORECASE),
+              re.compile(
+                  r"(?<![A-Za-z0-9])(?:GGUF|AWQ|GPTQ|EXL2|FP8|INT4|INT8)(?![A-Za-z0-9])",
+                  re.IGNORECASE,
+              ),
+          )
+          FAMILY_RE = re.compile(
+              "(?<![A-Za-z0-9_])(?:"
+              "stable-diffusion|text-davinci|command-r|codellama|starcoder|wizardlm|"
+              "stablelm|internlm|nemotron|deepseek|chatglm|baichuan|minimax|hunyuan|"
+              "smollm|mixtral|mistral|chatgpt|whisper|kokoro|gemini|claude|"
+              "vicuna|exaone|gemma|qwen|llama|jamba|ernie|olmo|dbrx|sdxl|kimi-k2|"
+              "phi[-_]?[2-4]|glm[-_]?4|yi[-_]?\\d[\\w.]*|falcon[-_]?\\d[\\w.]*|"
+              "mpt[-_]?\\d[\\w.]*|gpt-(?:5(?:\\.\\d+)?|4(?:o|\\.\\d+)?|3(?:\\.5)?)|"
+              "grok(?:-\\d+)?|o1-(?:preview|mini)|o3-(?:mini|pro)|o4-mini|palm-2"
+              ")(?![A-Za-z])",
+              re.IGNORECASE,
+          )
+
+
+          def is_excluded(path):
+              norm = path.replace("\\", "/").lstrip("./")
+              if norm in EXCLUDE_PATHS:
+                  return True
+              return norm.rsplit("/", 1)[-1] in EXCLUDE_BASENAMES
+
+
+          def git_bytes(args):
+              proc = subprocess.run(
+                  ["git", *args],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  check=False,
+              )
+              if proc.returncode != 0:
+                  sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
+                  sys.exit(1)
+              return proc.stdout
+
+
+          def binary_paths(spec):
+              raw = git_bytes(["diff", "--numstat", "-z", spec])
+              found = set()
+              for rec in raw.split(b"\0"):
+                  if not rec:
+                      continue
+                  parts = rec.split(b"\t")
+                  if len(parts) < 3:
+                      continue
+                  added, removed, path_b = parts[0], parts[1], b"\t".join(parts[2:])
+                  if added == b"-" and removed == b"-":
+                      found.add(path_b.decode("utf-8", "replace").replace("\\", "/"))
+              return found
+
+
+          def parse_path(header_line):
+              rest = header_line[4:].strip()
+              if len(rest) >= 2 and rest[0] == '"' and rest[-1] == '"':
+                  rest = bytes(rest[1:-1], "utf-8").decode("unicode_escape")
+              if rest.startswith("b/"):
+                  rest = rest[2:]
+              return rest.replace("\\", "/")
+
+
+          def added_lines(diff_text, binaries):
+              path = None
+              skip = True
+              new_line = 0
+              for raw in diff_text.splitlines():
+                  if raw.startswith("diff --git "):
+                      path = None
+                      skip = True
+                      continue
+                  if raw.startswith("Binary files "):
+                      skip = True
+                      continue
+                  if raw.startswith("+++ "):
+                      path = parse_path(raw)
+                      skip = path == "/dev/null" or is_excluded(path) or path in binaries
+                      continue
+                  if raw.startswith("@@"):
+                      match = re.search(r"\+(\d+)", raw)
+                      new_line = int(match.group(1)) if match else 1
+                      continue
+                  if skip or not path:
+                      continue
+                  if raw.startswith("+") and not raw.startswith("+++"):
+                      yield path, new_line, raw[1:]
+                      new_line += 1
+                  elif raw.startswith("-") or raw.startswith("\\"):
+                      continue
+                  else:
+                      new_line += 1
+
+
+          def scan_line(line):
+              cleaned = ALLOWED_RE.sub(" ", line)
+              hits = []
+              for cre in QUANT_RES:
+                  hits.extend(match.group(0) for match in cre.finditer(cleaned))
+              hits.extend(match.group(0) for match in FAMILY_RE.finditer(cleaned))
+              return hits
+
+
+          def main():
+              base = os.environ.get("BASE_REF", "").strip()
+              if not base:
+                  print("BASE_REF is empty", file=sys.stderr)
+                  return 1
+              spec = f"origin/{base}...HEAD"
+              binaries = binary_paths(spec)
+              diff_raw = git_bytes(
+                  [
+                      "diff",
+                      "--unified=0",
+                      spec,
+                      "--",
+                      ".",
+                      ":(exclude)pnpm-lock.yaml",
+                      ":(exclude)package-lock.json",
+                      ":(exclude)yarn.lock",
+                      ":(exclude).github/workflows/model-name-guard.yml",
+                      ":(exclude,glob)**/pnpm-lock.yaml",
+                      ":(exclude,glob)**/package-lock.json",
+                      ":(exclude,glob)**/yarn.lock",
+                  ]
+              )
+              findings = []
+              seen = set()
+              for path, lineno, line in added_lines(diff_raw.decode("utf-8", "replace"), binaries):
+                  for hit in scan_line(line):
+                      shown = hit if len(hit) <= 40 else hit[:40] + "..."
+                      item = f"{path}:{lineno}: forbidden token {shown}"
+                      if item not in seen:
+                          seen.add(item)
+                          findings.append(item)
+              if findings:
+                  print("\n".join(findings))
+                  print(f"{len(findings)} forbidden token(s)", file=sys.stderr)
+                  return 1
+              print("model-name-guard PASS")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PY
