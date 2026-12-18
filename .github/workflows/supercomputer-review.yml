@@ -148,6 +148,7 @@ jobs:
                           "Authorization": f"Bearer {key}",
                           "Content-Type": "application/json",
                           "Accept": "application/json",
+                          "x-tarx-privacy-tier": "mesh_safe",
                       },
                   )
                   resp = conn.getresponse()
