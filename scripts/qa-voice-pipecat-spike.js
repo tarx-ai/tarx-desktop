@@ -42,7 +42,7 @@ record('supercomputer_off', evidence?.routeTruth?.supercomputerUsed === false &&
 record('browser_fallback_off', evidence?.routeTruth?.browserFallbackUsed === false && evidence?.guardrails?.browserFallbackUsed === false, evidence?.routeTruth || null);
 record('raw_audio_not_logged', evidence?.routeTruth?.rawAudioLogged === false && evidence?.capture?.rawAudioLogged === false, evidence?.capture || null);
 record('no_release_voice_claim', evidence?.guardrails?.releaseVoiceReady === false && !/production voice ready/i.test(main), evidence?.guardrails || null);
-record('panel_state_wired', main.includes('Pipecat Spike') && main.includes('Pipecat spike') && main.includes('tarx:voice-pipecat-spike-run'), null);
+record('pipecat_ipc_wired_without_injected_panel', !main.includes('tarx-native-voice-pipecat-spike') && main.includes("ipcMain.handle('tarx:voice-pipecat-spike-run'") && main.includes('TARX_VOICE_PIPECAT_INTERNAL_disabled'), null);
 record('qa_script_registered', pkg.scripts?.['qa:voice-pipecat-spike'] === 'node scripts/qa-voice-pipecat-spike.js', null);
 
 const failed = checks.filter((check) => !check.pass);
