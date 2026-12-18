@@ -1,0 +1,243 @@
+# Sends a truncated PR diff to TARX supercomputer for a pass/block review.
+# The bearer token stays in the request header and is never written to logs.
+
+name: supercomputer-review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supercomputer-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  supercomputer-review:
+    name: supercomputer-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          test -n "$BASE_REF"
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+      - name: Review pull request diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          TARX_SUPERCOMPUTER_REVIEW_KEY: ${{ secrets.TARX_SUPERCOMPUTER_REVIEW_KEY }}
+        run: |
+          python3 - << 'PY'
+          import http.client
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+          from datetime import datetime, timezone
+          from email.utils import parsedate_to_datetime
+          from urllib.parse import urlparse
+
+          URL = "https://compute.tarx.com/v1/chat/completions"
+          DIFF_LIMIT = 12000
+          FILE_LIMIT = 8000
+          TIMEOUT_SECS = 110
+
+
+          def scrub(text):
+              key = os.environ.get("TARX_SUPERCOMPUTER_REVIEW_KEY", "")
+              if key and text and key in text:
+                  return text.replace(key, "[REDACTED]")
+              return text
+
+
+          def clip(text, limit, note):
+              if len(text) <= limit:
+                  return text
+              if limit <= len(note):
+                  return note[:limit]
+              return text[: limit - len(note)] + note
+
+
+          def retry_wait(value):
+              if value is None or str(value).strip() == "":
+                  return 1
+              raw = str(value).strip()
+              if raw.isdigit():
+                  return max(0, min(int(raw), 30))
+              try:
+                  when = parsedate_to_datetime(raw)
+              except (TypeError, ValueError, IndexError, OverflowError):
+                  return 1
+              if when is None:
+                  return 1
+              if when.tzinfo is None:
+                  when = when.replace(tzinfo=timezone.utc)
+              delta = (when - datetime.now(timezone.utc)).total_seconds()
+              if delta < 0:
+                  return 0
+              return min(int(delta), 30)
+
+
+          def git_text(args):
+              proc = subprocess.run(
+                  ["git", *args],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  check=False,
+              )
+              if proc.returncode != 0:
+                  sys.stderr.write(proc.stderr.decode("utf-8", "replace"))
+                  raise SystemExit(1)
+              return proc.stdout.decode("utf-8", "replace")
+
+
+          def load_pr(base):
+              spec = f"origin/{base}...HEAD"
+              diff = git_text(["diff", spec])
+              files = git_text(["diff", "--name-only", spec])
+              return diff, files
+
+
+          def build_payload(diff, files):
+              diff = clip(diff, DIFF_LIMIT, "\n[diff truncated]\n")
+              files = clip(files, FILE_LIMIT, "\n[file list truncated]\n")
+              system = (
+                  "You are a pull request reviewer. "
+                  "Check for security bugs, secret leaks, broken production paths, and regressions. "
+                  "The first line of your reply must be exactly one of these two lines and nothing else:\n"
+                  "VERDICT: PASS\n"
+                  "VERDICT: BLOCK\n"
+                  "After that line, write concise bullet findings. "
+                  "Do not write anything before the verdict line."
+              )
+              user = f"Changed files:\n{files}\n\nDiff:\n{diff}"
+              return {
+                  "model": "tarx/t-supercomputer",
+                  "max_tokens": 512,
+                  "temperature": 0.1,
+                  "messages": [
+                      {"role": "system", "content": system},
+                      {"role": "user", "content": user},
+                  ],
+              }
+
+
+          def post_completion(payload, key):
+              parsed = urlparse(URL)
+              if parsed.scheme != "https" or not parsed.hostname:
+                  raise RuntimeError("review URL must be https")
+              body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+              conn = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=TIMEOUT_SECS)
+              try:
+                  conn.request(
+                      "POST",
+                      parsed.path,
+                      body=body,
+                      headers={
+                          "Authorization": f"Bearer {key}",
+                          "Content-Type": "application/json",
+                          "Accept": "application/json",
+                          "x-tarx-privacy-tier": "mesh_safe",
+                      },
+                  )
+                  resp = conn.getresponse()
+                  status = resp.status
+                  retry_after = resp.getheader("Retry-After")
+                  data = resp.read()
+              finally:
+                  conn.close()
+              return status, data, retry_after
+
+
+          def first_line(content):
+              for line in content.splitlines():
+                  stripped = line.strip()
+                  if stripped:
+                      return stripped
+              return ""
+
+
+          def review_text(body):
+              try:
+                  data = json.loads(body.decode("utf-8"))
+              except (UnicodeDecodeError, json.JSONDecodeError):
+                  print("request failed: invalid JSON response", file=sys.stderr)
+                  return None
+              choices = data.get("choices") if isinstance(data, dict) else None
+              if not choices:
+                  print("request failed: response missing choices", file=sys.stderr)
+                  return None
+              message = choices[0].get("message") if isinstance(choices[0], dict) else None
+              content = message.get("content") if isinstance(message, dict) else None
+              if isinstance(content, list):
+                  parts = []
+                  for part in content:
+                      if isinstance(part, str):
+                          parts.append(part)
+                      elif isinstance(part, dict):
+                          parts.append(str(part.get("text") or ""))
+                  content = "\n".join(parts)
+              if not isinstance(content, str) or not content.strip():
+                  print("request failed: empty review", file=sys.stderr)
+                  return None
+              return content
+
+
+          def run(base, key, post=post_completion, load=load_pr, sleep=time.sleep):
+              if not str(key or "").strip():
+                  print("TARX_SUPERCOMPUTER_REVIEW_KEY is unset", file=sys.stderr)
+                  return 1
+              if not str(base or "").strip():
+                  print("BASE_REF is empty", file=sys.stderr)
+                  return 1
+              diff, files = load(base)
+              payload = build_payload(diff, files)
+              status = None
+              body = b""
+              retry_after = None
+              for attempt in (1, 2):
+                  try:
+                      status, body, retry_after = post(payload, key)
+                  except Exception as exc:
+                      print(scrub(f"request failed: {type(exc).__name__}"), file=sys.stderr)
+                      return 1
+                  if status == 429 and attempt == 1:
+                      wait = retry_wait(retry_after)
+                      print(f"HTTP 429; retrying once after {wait}s")
+                      sleep(wait)
+                      continue
+                  break
+              if status != 200:
+                  print(f"request failed: HTTP {status}", file=sys.stderr)
+                  return 1
+              content = review_text(body)
+              if content is None:
+                  return 1
+              safe = scrub(content)
+              print(safe)
+              if first_line(safe) != "VERDICT: PASS":
+                  print("supercomputer-review BLOCK", file=sys.stderr)
+                  return 1
+              print("supercomputer-review PASS")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(
+                  run(
+                      os.environ.get("BASE_REF", ""),
+                      os.environ.get("TARX_SUPERCOMPUTER_REVIEW_KEY", ""),
+                  )
+              )
+          PY
