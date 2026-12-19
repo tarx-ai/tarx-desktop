@@ -21,7 +21,7 @@ record('preload_computes_audio_stats', preload.includes('rmsApprox') && preload.
 record('raw_audio_not_persisted', preload.includes('audioBlobPersisted: false') && main.includes('audioBlobPersisted: false'), null);
 record('evidence_path_declared', main.includes('/Users/master/.tarx/runs/voice-mediadevices-spike/latest.json'), null);
 record('ipc_evidence_writer_exists', main.includes("ipcMain.handle('tarx:voice-mediadevices-spike-evidence'"), null);
-record('panel_button_internal_only', main.includes('tarx-native-voice-mediadevices-spike') && main.includes('TARX_VOICE_MEDIADEVICES_INTERNAL'), null);
+record('spike_ipc_internal_only', !main.includes('tarx-native-voice-mediadevices-spike') && main.includes("ipcMain.handle('tarx:voice-mediadevices-spike-evidence'") && main.includes('TARX_VOICE_MEDIADEVICES_INTERNAL_disabled'), null);
 record('browser_fallback_not_enabled', main.includes('browserFallback:') && main.includes("browserFallback: 'Off'"), null);
 record('supercomputer_off', main.includes("supercomputer: 'Off'"), null);
 record('qa_script_registered', pkg.scripts?.['qa:voice-mediadevices-spike'] === 'node scripts/qa-voice-mediadevices-spike.js', null);
