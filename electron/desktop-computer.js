@@ -19,6 +19,7 @@ const { createBundledComputerAttachment } = require('./computer/computer-attachm
 const { createNativeScopeProducer } = require('./computer/computer-scope.cjs');
 const { createToolRunJournal, deliveryTrace } = require('./computer/tool-run-journal.cjs');
 const { createNativeTaskConsent } = require('./computer/computer-permission.cjs');
+const { createGovernedComputerUseHost, loadGovernedComputerUseRuntime } = require('./computer/computer-use-host.cjs');
 
 function computerIpc(ipcMain, attachment) {
   return {
@@ -123,12 +124,31 @@ function installDesktopComputer({ app, window, entry, productUrl, ipcMain, dialo
     ...(app.isPackaged ? { reviewBrowserTask } : {}),
   });
 
+  const computerUse = createGovernedComputerUseHost({
+    loadRuntime: () => loadGovernedComputerUseRuntime({ resourcesPath }),
+    isAccessible: () => process.platform !== 'darwin' || systemPreferences?.isTrustedAccessibilityClient(false) === true,
+    harnessRoot: path.join(app.getPath('home'), '.tarx', 'computer-use'),
+    confirm: async () => {
+      if (!dialog?.showMessageBox || window.isDestroyed()) return false;
+      const choice = await dialog.showMessageBox(window, {
+        type: 'question',
+        buttons: ['Cancel', 'Allow this step'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Allow this computer-use step?',
+        detail: 'TARX will not act on the desktop unless you confirm this step.',
+      });
+      return choice?.response === 1;
+    },
+  });
+
   const computer = installComputerIPC({
     ipcMain: computerIpc(ipcMain, attachment), window, entry, dialog, systemPreferences, taskConsent,
     version: app.isPackaged ? app.getVersion?.() ?? null : null,
     loadCore: sharedCore,
     toolRun,
     attachment,
+    computerUse,
     onChange: state => { if (!window.isDestroyed()) window.webContents.send('tarx:computer-state', state); },
   });
   if (app.isPackaged) void attachment.startBridge?.().catch(() => {});
