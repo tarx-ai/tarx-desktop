@@ -6,15 +6,32 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createGovernedComputerUseHost, CONTRACT_SHA, ADAPTER_PIN } = require('../electron/computer/computer-use-host.cjs');
+const { buildActionArgv } = require('./contract/policy.js');
+const { renderObservation } = require('./contract/observe.js');
 
 function tmpHarness() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'tarx-cu-host-'));
 }
 
+function fixtureSnapshot() {
+  return {
+    snapshot_id: 's1234',
+    tree: {
+      ref_id: '@s1234:e1',
+      role: 'button',
+      name: 'Continue',
+      available_actions: ['Click'],
+      children: [],
+    },
+  };
+}
+
 function fakeRuntime(overrides = {}) {
   const calls = [];
+  const snapshot = fixtureSnapshot();
   const runtime = {
     calls,
+    snapshot,
     contractSha: CONTRACT_SHA,
     async status() {
       calls.push(['status']);
@@ -24,6 +41,16 @@ function fakeRuntime(overrides = {}) {
       calls.push(['observeDialog']);
       return { pending: false, observed: false };
     },
+    async observe(input) {
+      calls.push(['observe', input]);
+      const obs = renderObservation(snapshot);
+      return {
+        snapshot,
+        text: obs.text,
+        handles: Object.fromEntries(obs.handles),
+        dialog: { pending: false, observed: false },
+      };
+    },
     async runStep(input, { signal } = {}) {
       calls.push(['runStep', input]);
       if (signal?.aborted) {
@@ -31,7 +58,12 @@ function fakeRuntime(overrides = {}) {
         error.name = 'AbortError';
         throw error;
       }
-      return { delivered: true, step: input };
+      const plan = buildActionArgv(input.action, snapshot, input.app);
+      if (!plan.ok) {
+        const error = new Error('computer_action_rejected');
+        throw error;
+      }
+      return { delivered: true, argv: plan.argv, step: input };
     },
     cancel() {
       calls.push(['cancel']);
@@ -114,7 +146,17 @@ describe('governed computer-use host', () => {
     assert.equal(runtime.calls.some((row) => row[0] === 'runStep'), false);
   });
 
-  it('dispatches an approved step through the governed runtime', async () => {
+  it('real buildActionArgv rejects a raw numeric target without a qualified ref', () => {
+    const snapshot = fixtureSnapshot();
+    const raw = buildActionArgv({ command: 'focus', target: 1 }, snapshot, 'Notes');
+    assert.equal(raw.ok, false);
+    assert.equal(raw.reason, 'malformed_ref');
+    const resolved = buildActionArgv({ command: 'focus', target: 1, ref: '@s1234:e1' }, snapshot, 'Notes');
+    assert.equal(resolved.ok, true);
+    assert.deepEqual(resolved.argv, ['focus', '@s1234:e1']);
+  });
+
+  it('observe returns numbered handles and run-step resolves target 1 to a qualified ref', async () => {
     const runtime = fakeRuntime();
     const harnessRoot = tmpHarness();
     const host = createGovernedComputerUseHost({
@@ -123,6 +165,12 @@ describe('governed computer-use host', () => {
       confirm: async () => true,
       harnessRoot,
     });
+    const observed = await host.observe({ app: 'Notes' });
+    assert.equal(observed.ok, true);
+    assert.equal(Array.isArray(observed.handles), true);
+    assert.equal(observed.handles[0].handle, 1);
+    assert.equal(observed.handles[0].ref, '@s1234:e1');
+    assert.equal(observed.dialog.pending, false);
     const result = await host.runStep({
       app: 'Notes',
       confirmed: true,
@@ -131,12 +179,71 @@ describe('governed computer-use host', () => {
     assert.equal(result.ok, true);
     assert.equal(result.delivered, true);
     assert.equal(result.approval, 'granted');
-    assert.equal(runtime.calls.some((row) => row[0] === 'runStep'), true);
+    const dispatched = runtime.calls.find((row) => row[0] === 'runStep');
+    assert.equal(dispatched[1].action.ref, '@s1234:e1');
+    assert.deepEqual(result.value.argv, ['focus', '@s1234:e1']);
     assert.equal(result.model, 'tarx-local');
     assert.equal(result.contractSha, CONTRACT_SHA);
     assert.equal(ADAPTER_PIN, '1.0.2');
     const traces = fs.readdirSync(harnessRoot).filter((name) => name.endsWith('.json'));
     assert.equal(traces.length > 0, true);
+    const mode = fs.statSync(path.join(harnessRoot, traces[0])).mode & 0o777;
+    assert.equal(mode, 0o600);
+  });
+
+  it('fails closed when run-step receives an unknown numeric handle', async () => {
+    const runtime = fakeRuntime();
+    const host = createGovernedComputerUseHost({
+      loadRuntime: async () => runtime,
+      isAccessible: () => true,
+      confirm: async () => true,
+      harnessRoot: tmpHarness(),
+    });
+    await host.observe({ app: 'Notes' });
+    const result = await host.runStep({
+      app: 'Notes',
+      confirmed: true,
+      action: { command: 'focus', target: 99 },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'computer_action_rejected');
+    assert.equal(runtime.calls.some((row) => row[0] === 'runStep'), false);
+  });
+
+  it('accepts an already-qualified action.ref without a prior observe', async () => {
+    const runtime = fakeRuntime();
+    const host = createGovernedComputerUseHost({
+      loadRuntime: async () => runtime,
+      isAccessible: () => true,
+      confirm: async () => true,
+      harnessRoot: tmpHarness(),
+    });
+    const result = await host.runStep({
+      app: 'Notes',
+      confirmed: true,
+      action: { command: 'focus', ref: '@s1234:e1' },
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value.argv, ['focus', '@s1234:e1']);
+  });
+
+  it('clears the handle map on cancel so a later numeric target fails closed', async () => {
+    const runtime = fakeRuntime();
+    const host = createGovernedComputerUseHost({
+      loadRuntime: async () => runtime,
+      isAccessible: () => true,
+      confirm: async () => true,
+      harnessRoot: tmpHarness(),
+    });
+    await host.observe({ app: 'Notes' });
+    await host.cancel();
+    const result = await host.runStep({
+      app: 'Notes',
+      confirmed: true,
+      action: { command: 'focus', target: 1 },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, 'computer_action_rejected');
   });
 
   it('cancels an in-flight step and does not dispatch after cancel', async () => {
@@ -164,6 +271,7 @@ describe('governed computer-use host', () => {
       confirm: async () => true,
       harnessRoot: tmpHarness(),
     });
+    await host.observe({ app: 'Notes' });
     const pending = host.runStep({ app: 'Notes', confirmed: true, action: { command: 'focus', target: 1 } });
     await started;
     const cancelled = await host.cancel();

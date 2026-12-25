@@ -19,7 +19,7 @@ async function loadPinnedComputerRuntime(root){
  }catch{return null}
 }
 
-const COMPUTER_USE_CHANNELS=['computer-use:status','computer-use:run-step','computer-use:cancel']
+const COMPUTER_USE_CHANNELS=['computer-use:status','computer-use:observe','computer-use:run-step','computer-use:cancel']
 
 function installComputerIPC({ipcMain,window,entry,loadCore,dialog,systemPreferences,onChange,version=null,host=null,runtime=null,attachment=null,taskConsent=null,toolRun=()=>{},computerUse=null}){
  const contents=window.webContents
@@ -74,6 +74,7 @@ function installComputerIPC({ipcMain,window,entry,loadCore,dialog,systemPreferen
    else if(method==='observe')value=await session.observe(input?.id,input?.app)
    else if(method==='act')value=await session.act(input?.id,input?.action)
    else if(method==='computerUseStatus')value=computerUse?await computerUse.status(input):{available:false,state:'unavailable',reason:'unavailable',enabled:false}
+   else if(method==='computerUseObserve')value=computerUse?await computerUse.observe(input):{ok:false,error:'unavailable'}
    else if(method==='computerUseRunStep')value=computerUse?await computerUse.runStep(input):{ok:false,error:'unavailable',delivered:false}
    else if(method==='computerUseCancel')value=computerUse?await computerUse.cancel(input):{ok:false,error:'unavailable',state:'unavailable'}
    else return {ok:false,error:'unknown_computer_tool'}
@@ -85,6 +86,7 @@ function installComputerIPC({ipcMain,window,entry,loadCore,dialog,systemPreferen
   if(!computerUse)return channel==='computer-use:status'?{ok:true,value:{available:false,state:'unavailable',reason:'unavailable',enabled:false}}:{ok:false,error:'unavailable'}
   try{
    if(channel==='computer-use:status')return {ok:true,value:await computerUse.status(input)}
+   if(channel==='computer-use:observe')return await computerUse.observe(input)
    if(channel==='computer-use:cancel')return await computerUse.cancel(input)
    return await computerUse.runStep(input)
   }catch(error){const code=String(error?.message??'');return {ok:false,error:/^[a-z_]{1,64}$/.test(code)?code:'unavailable'}}

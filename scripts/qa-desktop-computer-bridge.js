@@ -26,7 +26,7 @@ record('tarxDesktop_exposed_verbatim', inlined.length > 0 && inlined === officia
 record('tarxDesktop_bridge_not_aliased', preload.includes("exposeInMainWorld('tarxDesktop'") && preload.includes("exposeInMainWorld('__TARX_DESKTOP__'"), 'both bridges stay exposed; the legacy name is unchanged');
 record('official_ipc_installed', read('electron/desktop-computer.js').includes('installComputerIPC(') && read('electron/main.js').includes('installDesktopComputer('), 'main wires the official tarx:computer IPC');
 record('computer_contract_methods_preload', ['desktopStatus', 'prepare', 'status', 'connect', 'request', 'receipt', 'permissionLayout', 'onPermission', 'start', 'apps', 'windows', 'launch', 'observe', 'act', 'stop', 'onState'].every((name) => inlined.includes(name)), 'official method names present');
-record('governed_computer_use_channels', ['computer-use:status', 'computer-use:run-step', 'computer-use:cancel', 'computerUse'].every((name) => inlined.includes(name) && read('electron/computer/computer-ipc.cjs').includes(name === 'computerUse' ? 'computer-use:status' : name)), 'governed computer-use channels stay on the existing host IPC');
+record('governed_computer_use_channels', ['computer-use:status', 'computer-use:observe', 'computer-use:run-step', 'computer-use:cancel', 'computerUse'].every((name) => inlined.includes(name) && read('electron/computer/computer-ipc.cjs').includes(name === 'computerUse' ? 'computer-use:status' : name)), 'governed computer-use channels stay on the existing host IPC');
 
 const main = read('electron/main.js');
 const menuStart = main.indexOf('function buildMenu()');
