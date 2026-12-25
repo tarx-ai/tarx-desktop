@@ -30,5 +30,10 @@ if (process.isMainFrame) contextBridge.exposeInMainWorld('tarxDesktop',Object.fr
    ipcRenderer.on('tarx:computer-state',receive)
    return ()=>ipcRenderer.removeListener('tarx:computer-state',receive)
   },
+  computerUse:Object.freeze({
+   status:input=>ipcRenderer.invoke('computer-use:status',input),
+   runStep:input=>ipcRenderer.invoke('computer-use:run-step',input),
+   cancel:input=>ipcRenderer.invoke('computer-use:cancel',input),
+  }),
  })
 }))

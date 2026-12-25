@@ -19,7 +19,9 @@ async function loadPinnedComputerRuntime(root){
  }catch{return null}
 }
 
-function installComputerIPC({ipcMain,window,entry,loadCore,dialog,systemPreferences,onChange,version=null,host=null,runtime=null,attachment=null,taskConsent=null,toolRun=()=>{}}){
+const COMPUTER_USE_CHANNELS=['computer-use:status','computer-use:run-step','computer-use:cancel']
+
+function installComputerIPC({ipcMain,window,entry,loadCore,dialog,systemPreferences,onChange,version=null,host=null,runtime=null,attachment=null,taskConsent=null,toolRun=()=>{},computerUse=null}){
  const contents=window.webContents
  let preparing=null
  const trusted=event=>{
@@ -71,15 +73,28 @@ function installComputerIPC({ipcMain,window,entry,loadCore,dialog,systemPreferen
    else if(method==='launch')value=await session.launch(input?.id,input?.app)
    else if(method==='observe')value=await session.observe(input?.id,input?.app)
    else if(method==='act')value=await session.act(input?.id,input?.action)
+   else if(method==='computerUseStatus')value=computerUse?await computerUse.status(input):{available:false,state:'unavailable',reason:'unavailable',enabled:false}
+   else if(method==='computerUseRunStep')value=computerUse?await computerUse.runStep(input):{ok:false,error:'unavailable',delivered:false}
+   else if(method==='computerUseCancel')value=computerUse?await computerUse.cancel(input):{ok:false,error:'unavailable',state:'unavailable'}
    else return {ok:false,error:'unknown_computer_tool'}
    return {ok:true,value}
   }catch(error){const code=String(error?.message??'');return {ok:false,error:/^[a-z_]{1,64}$/.test(code)?code:'computer_unavailable'}}
  })
- const revoke=()=>{preparing?.controller.abort();taskConsent?.end();return session.stop()}
+ const computerUseHandle=channel=>ipcMain.handle(channel,async(event,input)=>{
+  if(!trusted(event))return {ok:false,error:'untrusted_surface'}
+  if(!computerUse)return channel==='computer-use:status'?{ok:true,value:{available:false,state:'unavailable',reason:'unavailable',enabled:false}}:{ok:false,error:'unavailable'}
+  try{
+   if(channel==='computer-use:status')return {ok:true,value:await computerUse.status(input)}
+   if(channel==='computer-use:cancel')return await computerUse.cancel(input)
+   return await computerUse.runStep(input)
+  }catch(error){const code=String(error?.message??'');return {ok:false,error:/^[a-z_]{1,64}$/.test(code)?code:'unavailable'}}
+ })
+ for(const channel of COMPUTER_USE_CHANNELS)computerUseHandle(channel)
+ const revoke=()=>{preparing?.controller.abort();taskConsent?.end();void computerUse?.cancel?.();return session.stop()}
  const navigation=(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke()}
  contents.on('did-start-navigation',navigation)
  contents.on('render-process-gone',revoke)
  window.once('closed',revoke)
- return {session,async dispose(){revoke();const closing=session.close();try{ipcMain.removeHandler('tarx:computer');contents.removeListener('did-start-navigation',navigation);contents.removeListener('render-process-gone',revoke)}finally{await closing}}}
+ return {session,async dispose(){revoke();const closing=session.close();try{ipcMain.removeHandler('tarx:computer');for(const channel of COMPUTER_USE_CHANNELS)ipcMain.removeHandler(channel);contents.removeListener('did-start-navigation',navigation);contents.removeListener('render-process-gone',revoke)}finally{await closing}}}
 }
-module.exports={installComputerIPC}
+module.exports={installComputerIPC,COMPUTER_USE_CHANNELS}

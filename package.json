@@ -49,6 +49,8 @@
     "qa:electron-navigation-boundary": "node scripts/qa-electron-navigation-boundary.js",
     "qa:desktop-agentic-chat-smoke": "node scripts/qa-desktop-agentic-chat-smoke.js",
     "qa:desktop-computer-bridge": "node scripts/qa-desktop-computer-bridge.js",
+    "test": "node --test test/computer-use-host.test.cjs",
+    "typecheck": "node --check electron/main.js && node --check electron/preload.js && node --check electron/desktop-computer.js && node --check electron/computer/computer-ipc.cjs && node --check electron/computer/computer-use-host.cjs && node --check electron/computer/computer-preload.cjs",
     "stage:computer-payload": "node electron/scripts/stage-desktop-computer.cjs"
   },
   "author": "TARXAN INC.",
